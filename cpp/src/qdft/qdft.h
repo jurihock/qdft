@@ -99,7 +99,7 @@ namespace qdft
       data.fiddles.resize(config.size * 3);
       data.twiddles.resize(config.size * 3);
 
-      const double pi = std::acos<double>(-1);
+      const double pi = std::acos(-1.0);
 
       for (const int k : { -1, 0, +1 })
       {
