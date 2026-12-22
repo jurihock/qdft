@@ -6,8 +6,6 @@
 using qdft::QDFT;
 namespace py = pybind11;
 
-const double pi = std::acos(-1.);
-
 nc::NdArray<double> phase(const nc::NdArray<double>& t, const nc::NdArray<double>& f)
 {
   nc::NdArray<double> cs(t.shape());
@@ -17,7 +15,7 @@ nc::NdArray<double> phase(const nc::NdArray<double>& t, const nc::NdArray<double
   for (size_t i = 1; i < t.shape().size(); ++i)
   {
     const auto dt = t[i] - t[i - 1];
-    const auto dp = 2 * pi * f[i] * dt;
+    const auto dp = 2 * std::numbers::pi * f[i] * dt;
     cs[i] = dp + cs[i - 1];
   }
 
@@ -43,7 +41,7 @@ int main()
 
   const auto f = 1000.;  // single frequency
   // const auto f = nc::linspace<double>(0., 1000., n);  // linear chirp
-  // const auto f = nc::sin(pi * t * t[-1]) * 1000. + 1000.;  // frequency wave
+  // const auto f = nc::sin(std::numbers::pi * t * t[-1]) * 1000. + 1000.;  // frequency wave
 
   const auto x = nc::sin(phase(t, f));  // sample vector of shape (n)
 

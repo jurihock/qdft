@@ -120,7 +120,7 @@ impl<T, F> QDFT<T, F>
         let mut twiddles = vec![Complex::<F>::zero(); size * 3];
 
         for k in [-1, 0, 1] {
-            let pi = std::f64::consts::PI; // acos(-1)
+            let pi = std::f64::consts::PI;
 
             let mut i = 0;
             let mut j = 1;

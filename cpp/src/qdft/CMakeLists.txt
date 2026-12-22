@@ -10,4 +10,4 @@ target_include_directories(${PROJECT_NAME}
   INTERFACE "${CMAKE_CURRENT_LIST_DIR}/..")
 
 target_compile_features(${PROJECT_NAME}
-  INTERFACE cxx_std_17)
+  INTERFACE cxx_std_20)
