@@ -14,5 +14,5 @@ categories = ["algorithms", "mathematics", "multimedia", "science"]
 num = "0.4.*"
 
 [dev-dependencies]
-ndarray = "0.15.*"
-ndarray-npy = "0.8.*"
+ndarray = "0.17.*"
+ndarray-npy = "0.11.*"
