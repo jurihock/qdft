@@ -20,3 +20,4 @@ test.*.dft
 test.*.wav
 
 *.npy
+uv.lock
