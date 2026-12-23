@@ -31,6 +31,34 @@ impl_cast_from_x_for_y!(f32, f64);
 impl_cast_from_x_for_y!(f64, f32);
 impl_cast_from_x_for_y!(f64, f64);
 
+/// Packed QDFT bin coeffs.
+#[derive(Clone)]
+pub struct Bin<F>
+where
+    F: Float + CastFrom<f64> {
+    period: usize,
+    offset: usize,
+    weight: F,
+    fiddles: [Complex<F>; 3],
+    twiddles: [Complex<F>; 3],
+    outputs: [Complex<F>; 3],
+}
+
+impl<F> Default for Bin<F>
+where
+    F: Float + CastFrom<f64> {
+    fn default() -> Self {
+        Bin {
+            period: 0,
+            offset: 0,
+            weight: F::zero(),
+            fiddles: [Complex::<F>::zero(); 3],
+            twiddles: [Complex::<F>::zero(); 3],
+            outputs: [Complex::<F>::zero(); 3],
+        }
+    }
+}
+
 /// Constant-Q Sliding Discrete Fourier Transform (QDFT).
 ///
 /// # Arguments
@@ -51,13 +79,8 @@ pub struct QDFT<T, F>
     frequencies: Vec<f64>,
     qualities: Vec<f64>,
     latencies: Vec<f64>,
-    periods: Vec<usize>,
-    offsets: Vec<usize>,
-    weights: Vec<F>,
-    fiddles: Vec<Complex<F>>,
-    twiddles: Vec<Complex<F>>,
+    bins: Vec<Bin<F>>,
     inputs: VecDeque<T>,
-    outputs: Vec<Complex<F>>,
 }
 
 pub type QDFT32 = QDFT<f32, f64>;
@@ -91,61 +114,48 @@ impl<T, F> QDFT<T, F>
         let mut frequencies = vec![f64::zero(); size];
         let mut qualities = vec![f64::zero(); size];
         let mut latencies = vec![f64::zero(); size];
-        let mut periods = vec![usize::zero(); size];
-        let mut offsets = vec![usize::zero(); size];
-        let mut weights = vec![F::zero(); size];
+
+        let mut bins = vec![Bin::<F>::default(); size];
 
         for i in 0 .. size {
-          let frequency = bandwidth.0 * f64::powf(2.0, (i as f64) / resolution);
-          frequencies[i] = frequency;
+            let frequency = bandwidth.0 * f64::powf(2.0, (i as f64) / resolution);
+            frequencies[i] = frequency;
 
-          let quality = frequency / (alpha * frequency + beta);
-          qualities[i] = quality;
+            let quality = frequency / (alpha * frequency + beta);
+            qualities[i] = quality;
 
-          let period = f64::ceil(quality * samplerate / frequency);
-          periods[i] = period as usize;
+            let period = f64::ceil(quality * samplerate / frequency);
+            bins[i].period = period as usize;
 
-          let offset = f64::ceil(((periods[0] as f64) - period)
-                     * f64::clamp(latency * 0.5 + 0.5, 0.0, 1.0));
-          offsets[i] = offset as usize;
+            let offset = f64::ceil(((bins[0].period as f64) - period)
+                        * f64::clamp(latency * 0.5 + 0.5, 0.0, 1.0));
+            bins[i].offset = offset as usize;
 
-          let latency = (periods[0] as f64 - offset) / samplerate;
-          latencies[i] = latency;
+            let latency = (bins[0].period as f64 - offset) / samplerate;
+            latencies[i] = latency;
 
-          let weight = F::one() / F::cast(period);
-          weights[i] = weight;
-        }
+            let weight = F::one() / F::cast(period);
+            bins[i].weight = weight;
 
-        let mut fiddles = vec![Complex::<F>::zero(); size * 3];
-        let mut twiddles = vec![Complex::<F>::zero(); size * 3];
+            for k in [-1, 0, 1] {
+                let pi = std::f64::consts::PI;
 
-        for k in [-1, 0, 1] {
-            let pi = std::f64::consts::PI;
-
-            let mut i = 0;
-            let mut j = 1;
-
-            while i < size {
                 let quality = qualities[i];
-                let period = periods[i] as f64;
+                let period = bins[i].period as f64;
 
                 let fiddle = Complex::<F>::from_polar(
                     F::one(),
                     F::cast(-2.0 * pi * (quality + (k as f64))));
-                fiddles[(j + k) as usize] = fiddle;
+                bins[i].fiddles[(1 + k) as usize] = fiddle;
 
                 let twiddle = Complex::<F>::from_polar(
                     F::one(),
                     F::cast(2.0 * pi * (quality + (k as f64)) / period));
-                twiddles[(j + k) as usize] = twiddle;
-
-                i += 1;
-                j += 3;
+                bins[i].twiddles[(1 + k) as usize] = twiddle;
             }
         }
 
-        let inputs = VecDeque::from(vec![T::zero(); periods[0] + 1]);
-        let outputs = vec![Complex::<F>::zero(); size * 3];
+        let inputs = VecDeque::from(vec![T::zero(); bins[0].period + 1]);
 
         QDFT {
             samplerate,
@@ -158,13 +168,8 @@ impl<T, F> QDFT<T, F>
             frequencies,
             qualities,
             latencies,
-            periods,
-            offsets,
-            weights,
-            fiddles,
-            twiddles,
+            bins,
             inputs,
-            outputs,
         }
     }
 
@@ -203,7 +208,6 @@ impl<T, F> QDFT<T, F>
         assert_eq!(dft.len(), self.size);
 
         let inputs = &mut self.inputs;
-        let outputs = &mut self.outputs;
 
         inputs.pop_front();
         inputs.push_back(*sample);
@@ -214,64 +218,60 @@ impl<T, F> QDFT<T, F>
             let b = F::cast(w.1 / 2.0);
 
             let mut i = 0;
-            let mut j = 1;
 
             while i < self.size {
-                let period = self.periods[i];
-                let offset = self.offsets[i];
-                let weight = self.weights[i];
+                let bin = &mut self.bins[i];
 
-                let fiddles = &self.fiddles;
-                let twiddles = &self.twiddles;
+                let period = bin.period;
+                let offset = bin.offset;
+                let weight = bin.weight;
+
+                let fiddles = &bin.fiddles;
+                let twiddles = &bin.twiddles;
+                let outputs = &mut bin.outputs;
 
                 let left = F::cast(inputs[offset + period]);
                 let right = F::cast(inputs[offset]);
 
-                let k = (
-                    (-1 + j) as usize,
-                    ( 0 + j) as usize,
-                    ( 1 + j) as usize,
-                );
-
                 let deltas = (
-                    (fiddles[k.0] * left - right) * weight,
-                    (fiddles[k.1] * left - right) * weight,
-                    (fiddles[k.2] * left - right) * weight,
+                    (fiddles[0] * left - right) * weight,
+                    (fiddles[1] * left - right) * weight,
+                    (fiddles[2] * left - right) * weight,
                 );
 
-                outputs[k.0] = twiddles[k.0] * (outputs[k.0] + deltas.0);
-                outputs[k.1] = twiddles[k.1] * (outputs[k.1] + deltas.1);
-                outputs[k.2] = twiddles[k.2] * (outputs[k.2] + deltas.2);
+                outputs[0] = twiddles[0] * (outputs[0] + deltas.0);
+                outputs[1] = twiddles[1] * (outputs[1] + deltas.1);
+                outputs[2] = twiddles[2] * (outputs[2] + deltas.2);
 
-                dft[i] = outputs[k.1] * a + (outputs[k.0] + outputs[k.2]) * b;
+                dft[i] = outputs[1] * a + (outputs[0] + outputs[2]) * b;
 
                 i += 1;
-                j += 3;
             }
         }
         else {
             let mut i = 0;
-            let mut j = 1;
 
             while i < self.size {
-                let period = self.periods[i];
-                let offset = self.offsets[i];
-                let weight = self.weights[i];
+                let bin = &mut self.bins[i];
 
-                let fiddle = self.fiddles[j];
-                let twiddle = self.twiddles[j];
+                let period = bin.period;
+                let offset = bin.offset;
+                let weight = bin.weight;
+
+                let fiddle = bin.fiddles[1];
+                let twiddle = bin.twiddles[1];
+                let output = &mut bin.outputs[1];
 
                 let left = F::cast(inputs[offset + period]);
                 let right = F::cast(inputs[offset]);
 
                 let delta = (fiddle * left - right) * weight;
 
-                outputs[j] = twiddle * (outputs[j] + delta);
+                *output = twiddle * (*output + delta);
 
-                dft[i] = outputs[j];
+                dft[i] = *output;
 
                 i += 1;
-                j += 3;
             }
         }
     }
@@ -283,15 +283,13 @@ impl<T, F> QDFT<T, F>
         let mut result = F::zero();
 
         let mut i = 0;
-        let mut j = 1;
 
         while i < self.size {
-            let twiddle = &self.twiddles[j];
+            let twiddle = &self.bins[i].twiddles[1];
 
             result = result + (dft[i] * twiddle).re;
 
             i += 1;
-            j += 3;
         }
 
         *sample = T::cast(result);
@@ -353,30 +351,17 @@ mod tests {
             latency,
             window);
 
+        assert!(qdft.frequencies.len() == qdft.size);
+        assert!(qdft.qualities.len() == qdft.size);
+        assert!(qdft.latencies.len() == qdft.size);
+        assert!(qdft.bins.len() == qdft.size);
+
         let mut i = 0;
-        let mut j = 1;
 
         while i < qdft.size {
-            assert!((qdft.offsets[i]) < qdft.inputs.len());
-            assert!((qdft.offsets[i] + qdft.periods[i]) < qdft.inputs.len());
-
-            assert!((-1 + 1) < qdft.fiddles.len() as isize);
-            assert!(( 0 + 1) < qdft.fiddles.len() as isize);
-            assert!(( 1 + 1) < qdft.fiddles.len() as isize);
-
-            assert!((-1 + j) < qdft.twiddles.len() as isize);
-            assert!(( 0 + j) < qdft.twiddles.len() as isize);
-            assert!(( 1 + j) < qdft.twiddles.len() as isize);
-
-            assert!((-1 + j) < qdft.outputs.len() as isize);
-            assert!(( 0 + j) < qdft.outputs.len() as isize);
-            assert!(( 1 + j) < qdft.outputs.len() as isize);
-
+            assert!((qdft.bins[i].offset) < qdft.inputs.len());
+            assert!((qdft.bins[i].offset + qdft.bins[i].period) < qdft.inputs.len());
             i += 1;
-            j += 3;
         }
-
-        assert_eq!(i, qdft.size);
-        assert_eq!(j, (qdft.size * 3 + 1) as isize);
     }
 }
