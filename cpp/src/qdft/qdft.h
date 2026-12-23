@@ -25,6 +25,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -62,9 +63,8 @@ namespace qdft
       data.frequencies.resize(config.size);
       data.qualities.resize(config.size);
       data.latencies.resize(config.size);
-      data.periods.resize(config.size);
-      data.offsets.resize(config.size);
-      data.weights.resize(config.size);
+
+      data.bins.resize(config.size);
 
       const double alpha = std::pow(2.0, 1.0 / config.resolution) - 1.0;
       const double beta = (config.quality < 0) ? (alpha * 24.7 / 0.108) : config.quality;
@@ -81,59 +81,42 @@ namespace qdft
 
         const double period = std::ceil(quality * config.samplerate / frequency);
 
-        data.periods[i] = static_cast<size_t>(period);
+        data.bins[i].period = static_cast<size_t>(period);
 
-        const double offset = std::ceil((data.periods.front() - period)
+        const double offset = std::ceil((data.bins.front().period - period)
           * std::clamp(config.latency * 0.5 + 0.5, 0.0, 1.0));
 
-        data.offsets[i] = static_cast<size_t>(offset);
+        data.bins[i].offset = static_cast<size_t>(offset);
 
-        const double latency = (data.periods.front() - offset) / config.samplerate;
+        const double latency = (data.bins.front().period - offset) / config.samplerate;
 
         data.latencies[i] = latency;
 
         const double weight = 1.0 / period;
 
-        data.weights[i] = static_cast<F>(weight);
-      }
+        data.bins[i].weight = static_cast<F>(weight);
 
-      data.fiddles.resize(config.size * 3);
-      data.twiddles.resize(config.size * 3);
-
-      for (const int k : { -1, 0, +1 })
-      {
-        for (size_t i = 0, j = 1; i < config.size; ++i, j+=3)
+        for (const int k : { -1, 0, +1 })
         {
-          const std::complex<F> fiddle = std::polar(F(1), static_cast<F>(-2 * std::numbers::pi * (data.qualities[i] + k)));
+          const std::complex<F> fiddle = std::polar(F(1), static_cast<F>(
+            -2 * std::numbers::pi * (data.qualities[i] + k)));
 
-          data.fiddles[j + k] = fiddle;
+          data.bins[i].fiddles[1 + k] = fiddle;
 
-          const std::complex<F> twiddle = std::polar(F(1), static_cast<F>(+2 * std::numbers::pi * (data.qualities[i] + k) / data.periods[i]));
+          const std::complex<F> twiddle = std::polar(F(1), static_cast<F>(
+            +2 * std::numbers::pi * (data.qualities[i] + k) / data.bins[i].period));
 
-          data.twiddles[j + k] = twiddle;
+          data.bins[i].twiddles[1 + k] = twiddle;
         }
       }
 
-      data.inputs.resize(data.periods.front() + 1);
-      data.outputs.resize(config.size * 3);
+      data.inputs.resize(data.bins.front().period + 1);
 
       #ifndef NDEBUG
-      for (size_t i = 0, j = 1; i < config.size; ++i, j+=3)
+      for (size_t i = 0; i < config.size; ++i)
       {
-        assert((data.offsets[i]) < data.inputs.size());
-        assert((data.offsets[i] + data.periods[i]) < data.inputs.size());
-
-        assert((-1 + 1) < data.fiddles.size());
-        assert(( 0 + 1) < data.fiddles.size());
-        assert((+1 + 1) < data.fiddles.size());
-
-        assert((-1 + j) < data.twiddles.size());
-        assert(( 0 + j) < data.twiddles.size());
-        assert((+1 + j) < data.twiddles.size());
-
-        assert((-1 + j) < data.outputs.size());
-        assert(( 0 + j) < data.outputs.size());
-        assert((+1 + j) < data.outputs.size());
+        assert((data.bins[i].offset) < data.inputs.size());
+        assert((data.bins[i].offset + data.bins[i].period) < data.inputs.size());
       }
       #endif
     }
@@ -201,48 +184,50 @@ namespace qdft
         const F a = static_cast<F>(w.first);
         const F b = static_cast<F>(w.second / 2);
 
-        for (size_t i = 0, j = 1; i < config.size; ++i, j+=3)
+        for (size_t i = 0; i < config.size; ++i)
         {
-          const size_t period = data.periods[i];
-          const size_t offset = data.offsets[i];
-          const F weight = data.weights[i];
+          qdft_bin_t& bin = data.bins[i];
 
-          const std::complex<F>* fiddles = data.fiddles.data() + j;
-          const std::complex<F>* twiddles = data.twiddles.data() + j;
+          const size_t period = bin.period;
+          const size_t offset = bin.offset;
+          const F weight = bin.weight;
+
+          const std::complex<F>* fiddles = bin.fiddles.data();
+          const std::complex<F>* twiddles = bin.twiddles.data();
+          std::complex<F>* const outputs = bin.outputs.data();
 
           const F left = inputs[offset + period];
           const F right = inputs[offset];
 
-          const std::complex<F> delta1 = (fiddles[-1] * left - right) * weight;
-          const std::complex<F> delta2 = (fiddles[ 0] * left - right) * weight;
-          const std::complex<F> delta3 = (fiddles[+1] * left - right) * weight;
+          const std::complex<F> delta0 = (fiddles[0] * left - right) * weight;
+          const std::complex<F> delta1 = (fiddles[1] * left - right) * weight;
+          const std::complex<F> delta2 = (fiddles[2] * left - right) * weight;
 
-          std::complex<F>* const outputs = data.outputs.data() + j;
+          outputs[0] = twiddles[0] * (outputs[0] + delta0);
+          outputs[1] = twiddles[1] * (outputs[1] + delta1);
+          outputs[2] = twiddles[2] * (outputs[2] + delta2);
 
-          outputs[-1] = twiddles[-1] * (outputs[-1] + delta1);
-          outputs[ 0] = twiddles[ 0] * (outputs[ 0] + delta2);
-          outputs[+1] = twiddles[+1] * (outputs[+1] + delta3);
-
-          dft[i] = outputs[0] * a + (outputs[-1] + outputs[+1]) * b;
+          dft[i] = outputs[1] * a + (outputs[0] + outputs[2]) * b;
         }
       }
       else
       {
-        for (size_t i = 0, j = 1; i < config.size; ++i, j+=3)
+        for (size_t i = 0; i < config.size; ++i)
         {
-          const size_t period = data.periods[i];
-          const size_t offset = data.offsets[i];
-          const F weight = data.weights[i];
+          qdft_bin_t& bin = data.bins[i];
 
-          const std::complex<F>& fiddle = data.fiddles[j];
-          const std::complex<F>& twiddle = data.twiddles[j];
+          const size_t period = bin.period;
+          const size_t offset = bin.offset;
+          const F weight = bin.weight;
+
+          const std::complex<F>& fiddle = bin.fiddles[1];
+          const std::complex<F>& twiddle = bin.twiddles[1];
+          std::complex<F>& output = bin.outputs[1];
 
           const F left = inputs[offset + period];
           const F right = inputs[offset];
 
           const std::complex<F> delta = (fiddle * left - right) * weight;
-
-          std::complex<F>& output = data.outputs[j];
 
           output = twiddle * (output + delta);
 
@@ -263,9 +248,9 @@ namespace qdft
     {
       F sample = F(0);
 
-      for (size_t i = 0, j = 1; i < config.size; ++i, j+=3)
+      for (size_t i = 0; i < config.size; ++i)
       {
-        const std::complex<F>& twiddle = data.twiddles[j];
+        const std::complex<F>& twiddle = data.bins[i].twiddles[1];
 
         sample += (dft[i] * twiddle).real();
       }
@@ -296,20 +281,24 @@ namespace qdft
 
     qdft_config_t config;
 
+    struct qdft_bin_t
+    {
+      size_t period;
+      size_t offset;
+      F weight;
+
+      std::array<std::complex<F>, 3> fiddles;
+      std::array<std::complex<F>, 3> twiddles;
+      std::array<std::complex<F>, 3> outputs;
+    };
+
     struct qdft_data_t
     {
       std::vector<double> frequencies;
       std::vector<double> qualities;
       std::vector<double> latencies;
-      std::vector<size_t> periods;
-      std::vector<size_t> offsets;
-      std::vector<F> weights;
-
-      std::vector<std::complex<F>> fiddles;
-      std::vector<std::complex<F>> twiddles;
-
+      std::vector<qdft_bin_t> bins;
       std::deque<T> inputs;
-      std::vector<std::complex<F>> outputs;
     };
 
     qdft_data_t data;
