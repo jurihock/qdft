@@ -11,11 +11,12 @@ print("PYTHON;\tQDFT;\tIQDFT")
 samplerate = 44100
 bandwidth = (50, samplerate / 2)
 resolution = 24
+quality = 0
 latency = 0
 window = (+0.5, -0.5)
 
 ta0 = timer()
-qdft = QDFT(samplerate, bandwidth, resolution, latency, window)
+qdft = QDFT(samplerate, bandwidth, resolution, quality, latency, window)
 tb0 = timer()
 e0 = int((tb0 - ta0) * 1e+6)
 
