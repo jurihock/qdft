@@ -1,7 +1,7 @@
 [package]
 edition = "2021"
 name = "qdft"
-version = "0.1.0"
+version = "0.6.0"
 authors = ["Juergen Hock <juergen.hock@jurihock.de>"]
 repository = "https://github.com/jurihock/qdft"
 description = "Constant-Q Sliding DFT"

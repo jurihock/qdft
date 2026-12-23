@@ -1,4 +1,4 @@
-__version__ = "0.5"
+__version__ = "0.6"
 
 from .chroma import Chroma, Chroma12
 from .qdft import QDFT
