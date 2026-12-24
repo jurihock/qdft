@@ -217,9 +217,7 @@ impl<T, F> QDFT<T, F>
             let a = F::cast(w.0);
             let b = F::cast(w.1 / 2.0);
 
-            let mut i = 0;
-
-            while i < self.size {
+            for i in 0..self.size {
                 let bin = &mut self.bins[i];
 
                 let period = bin.period;
@@ -244,14 +242,10 @@ impl<T, F> QDFT<T, F>
                 outputs[2] = twiddles[2] * (outputs[2] + deltas.2);
 
                 dft[i] = outputs[1] * a + (outputs[0] + outputs[2]) * b;
-
-                i += 1;
             }
         }
         else {
-            let mut i = 0;
-
-            while i < self.size {
+            for i in 0..self.size {
                 let bin = &mut self.bins[i];
 
                 let period = bin.period;
@@ -270,8 +264,6 @@ impl<T, F> QDFT<T, F>
                 *output = twiddle * (*output + delta);
 
                 dft[i] = *output;
-
-                i += 1;
             }
         }
     }
@@ -279,19 +271,11 @@ impl<T, F> QDFT<T, F>
     /// Synthesize the sample from the given DFT vector.
     pub fn iqdft_scalar(&mut self, dft: &[Complex::<F>], sample: &mut T) {
         assert_eq!(dft.len(), self.size);
-
         let mut result = F::zero();
-
-        let mut i = 0;
-
-        while i < self.size {
+        for i in 0..self.size {
             let twiddle = &self.bins[i].twiddles[1];
-
             result = result + (dft[i] * twiddle).re;
-
-            i += 1;
         }
-
         *sample = T::cast(result);
     }
 
@@ -356,12 +340,9 @@ mod tests {
         assert!(qdft.latencies.len() == qdft.size);
         assert!(qdft.bins.len() == qdft.size);
 
-        let mut i = 0;
-
-        while i < qdft.size {
+        for i in 0..qdft.size {
             assert!((qdft.bins[i].offset) < qdft.inputs.len());
             assert!((qdft.bins[i].offset + qdft.bins[i].period) < qdft.inputs.len());
-            i += 1;
         }
     }
 }
